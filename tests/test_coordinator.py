@@ -15,12 +15,16 @@ from unittest.mock import AsyncMock
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.octopus_french.coordinator import (
     OctopusFrenchDataUpdateCoordinator,
 )
+from custom_components.octopus_french.tempo_calendar import TempoCalendar
 from custom_components.octopus_french.utils import resolve_tempo_color
+
+_TEMPO_API = "https://www.calendrier-tempo.fr/api"
 
 
 def _make_coordinator(
@@ -82,12 +86,25 @@ async def test_electricity_scoped_per_prm() -> None:
     assert by_prm["PRM_B"]["index"]["prm"] == "PRM_B"
 
 
-@pytest.mark.parametrize("code", [1, 2, 3, 0, True, "3", 3.0])
+@pytest.mark.parametrize(
+    ("code", "expected_color", "expected_detectable"),
+    [
+        pytest.param(1, "HIVER", True, id="bleu"),
+        pytest.param(2, "HIVER", True, id="blanc"),
+        pytest.param(3, "ROUGE", True, id="rouge"),
+        pytest.param(0, "HIVER", False, id="zero"),
+        pytest.param(True, "HIVER", False, id="bool"),
+        pytest.param("3", "HIVER", False, id="str"),
+        pytest.param(3.0, "HIVER", False, id="float"),
+    ],
+)
 async def test_tempo_calendar_validates_payload_and_keeps_octopus_data(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
-    code: int | str,
+    code: object,
+    expected_color: str,
+    expected_detectable: bool,
 ) -> None:
     """Only a valid announcement for the exact Paris date is used."""
     freezer.move_to("2026-11-26T08:30:00Z")
@@ -115,8 +132,8 @@ async def test_tempo_calendar_validates_payload_and_keeps_octopus_data(
     data = await coordinator._async_update_data()
     assert data["electricity_by_prm"]["PRM_A"]["readings"]
     today = resolve_tempo_color(data, "PRM_A")
-    assert today["color"] == ("ROUGE" if type(code) is int and code == 3 else "HIVER")
-    assert today["red_day_detectable"] is (type(code) is int and code in (1, 2, 3))
+    assert today["color"] == expected_color
+    assert today["red_day_detectable"] is expected_detectable
     assert resolve_tempo_color(data, "PRM_A", 1)["red_day_detectable"] is False
     assert resolve_tempo_color(data, "PRM_B")["color"] is None
     await coordinator._async_update_data()
@@ -178,10 +195,6 @@ async def test_tempo_calendar_cold_start_before_7(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Recover the active date from official history after an overnight restart."""
-    from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
-    from custom_components.octopus_french.tempo_calendar import TempoCalendar
-
     freezer.move_to("2026-11-27T04:00:00Z")
     url = "https://www.calendrier-tempo.fr/api"
     aioclient_mock.get(
@@ -201,6 +214,84 @@ async def test_tempo_calendar_cold_start_before_7(
     )
     calendar = TempoCalendar(async_get_clientsession(hass))
     assert await calendar.async_day_codes() == {"2026-11-26": 3, "2026-11-27": 2}
+
+
+async def test_tempo_calendar_retries_sooner_after_outage(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An outage is logged once and retried after 5 minutes, not after an hour."""
+    freezer.move_to("2026-11-26T10:00:00Z")
+    aioclient_mock.get(f"{_TEMPO_API}/today", status=503)
+    aioclient_mock.get(f"{_TEMPO_API}/tomorrow", status=503)
+    calendar = TempoCalendar(async_get_clientsession(hass))
+
+    assert await calendar.async_day_codes() == {}
+    freezer.tick(4 * 60)
+    assert await calendar.async_day_codes() == {}
+    assert len(aioclient_mock.mock_calls) == 2
+
+    freezer.tick(2 * 60)
+    assert await calendar.async_day_codes() == {}
+    assert len(aioclient_mock.mock_calls) == 4
+    assert caplog.text.count("Calendrier Tempo is unreachable") == 1
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"{_TEMPO_API}/today", json={"status": "ok", "date": "2026-11-26", "code": 3}
+    )
+    aioclient_mock.get(f"{_TEMPO_API}/tomorrow", json={"status": "unavailable"})
+    freezer.tick(6 * 60)
+    assert await calendar.async_day_codes() == {"2026-11-26": 3}
+    assert "Calendrier Tempo is reachable again" in caplog.text
+
+
+async def test_tempo_calendar_retries_sooner_when_today_is_missing(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A reachable source without today's code is retried after 5 minutes."""
+    freezer.move_to("2026-11-26T10:00:00Z")
+    aioclient_mock.get(f"{_TEMPO_API}/today", status=503)
+    aioclient_mock.get(
+        f"{_TEMPO_API}/tomorrow", json={"status": "ok", "date": "2026-11-27", "code": 2}
+    )
+    calendar = TempoCalendar(async_get_clientsession(hass))
+
+    assert await calendar.async_day_codes() == {"2026-11-27": 2}
+    freezer.tick(6 * 60)
+    await calendar.async_day_codes()
+    assert len(aioclient_mock.mock_calls) == 4
+
+
+async def test_tempo_calendar_cache_is_shorter_than_coordinator_interval(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """An hourly coordinator poll always refreshes, and invalidate() forces it."""
+    freezer.move_to("2026-11-26T10:00:00Z")
+    aioclient_mock.get(
+        f"{_TEMPO_API}/today", json={"status": "ok", "date": "2026-11-26", "code": 2}
+    )
+    aioclient_mock.get(f"{_TEMPO_API}/tomorrow", json={"status": "unavailable"})
+    calendar = TempoCalendar(async_get_clientsession(hass))
+
+    await calendar.async_day_codes()
+    freezer.tick(30 * 60)
+    await calendar.async_day_codes()
+    assert len(aioclient_mock.mock_calls) == 2
+
+    calendar.invalidate()
+    await calendar.async_day_codes()
+    assert len(aioclient_mock.mock_calls) == 4
+
+    freezer.tick(59 * 60)
+    await calendar.async_day_codes()
+    assert len(aioclient_mock.mock_calls) == 6
 
 
 @pytest.mark.parametrize(

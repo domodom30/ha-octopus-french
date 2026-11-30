@@ -49,6 +49,11 @@ class OctopusFrenchDataUpdateCoordinator(DataUpdateCoordinator):
         self.account_number = account_number
         self.statistics_importer: OctopusStatisticsImporter | None = None
 
+    async def _async_setup(self) -> None:
+        """Refetch Tempo announcements when the entry is (re)loaded."""
+        if calendar := self.hass.data.get(_TEMPO_CALENDAR):
+            calendar.invalidate()
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from API."""
         try:

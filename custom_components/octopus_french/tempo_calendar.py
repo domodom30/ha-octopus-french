@@ -14,7 +14,8 @@ from .utils import tempo_tariff_day
 _LOGGER = logging.getLogger(__name__)
 _API_URL = "https://www.calendrier-tempo.fr/api"
 _TIMEOUT = ClientTimeout(total=5)
-_REFRESH_SECONDS = 3600
+_REFRESH_SECONDS = 55 * 60
+_RETRY_SECONDS = 5 * 60
 _COLOR_CODES = {"BLEU": 1, "BLANC": 2, "ROUGE": 3}
 
 
@@ -27,6 +28,11 @@ class TempoCalendar:
         self._lock = asyncio.Lock()
         self._next_refresh = 0.0
         self._codes: dict[str, int] = {}
+        self._reachable = True
+
+    def invalidate(self) -> None:
+        """Force the next call to fetch fresh announcements."""
+        self._next_refresh = 0.0
 
     async def async_day_codes(self) -> dict[str, int]:
         """Return known codes for today and tomorrow in Paris."""
@@ -35,11 +41,11 @@ class TempoCalendar:
             tomorrow = today + timedelta(days=1)
             now = asyncio.get_running_loop().time()
             if now >= self._next_refresh:
-                self._next_refresh = now + _REFRESH_SECONDS
                 current, upcoming = await asyncio.gather(
                     self._async_fetch_json("today"),
                     self._async_fetch_json("tomorrow"),
                 )
+                self._set_reachable(current is not None or upcoming is not None)
                 active = tempo_tariff_day(dt_util.now(TEMPO_TIME_ZONE))
                 # The source can still call the prior date "today" overnight.
                 days = (
@@ -70,6 +76,11 @@ class TempoCalendar:
                                 and color in _COLOR_CODES
                             ):
                                 self._codes.setdefault(day, _COLOR_CODES[color])
+                self._next_refresh = now + (
+                    _REFRESH_SECONDS
+                    if active.isoformat() in self._codes
+                    else _RETRY_SECONDS
+                )
 
             # Recheck the date in case the requests crossed midnight.
             local = dt_util.now(TEMPO_TIME_ZONE)
@@ -83,6 +94,18 @@ class TempoCalendar:
                 day: code for day, code in self._codes.items() if day in valid_days
             }
             return self._codes.copy()
+
+    def _set_reachable(self, reachable: bool) -> None:
+        """Log once when the source goes down and once when it recovers."""
+        if reachable == self._reachable:
+            return
+        self._reachable = reachable
+        if reachable:
+            _LOGGER.info("Calendrier Tempo is reachable again")
+        else:
+            _LOGGER.warning(
+                "Calendrier Tempo is unreachable; red days fall back to the season"
+            )
 
     async def _async_fetch_json(self, route: str) -> dict[str, Any] | None:
         """Read one announcement; failures never become non-red confirmations."""
