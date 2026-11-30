@@ -31,6 +31,7 @@ from ..utils import (
     resolve_hc_schedule,
     resolve_tempo_color,
     resolve_two_season,
+    tempo_tariff_day,
 )
 from .descriptions import OctopusIndexSensorDescription
 
@@ -729,6 +730,20 @@ class OctopusTempoColorSensor(
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, prm_id)})
         self._update_attrs()
 
+    async def async_added_to_hass(self) -> None:
+        """Refresh the date as it rolls over, independently of coordinator polls."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_track_time_change(self.hass, self._async_update_date, second=0)
+        )
+
+    @callback
+    def _async_update_date(self, now: datetime) -> None:
+        """Publish a new state when the Paris calendar day changes."""
+        if tempo_tariff_day(now) != self._resolved_on:
+            self._update_attrs()
+            self.async_write_ha_state()
+
     @callback
     def _handle_coordinator_update(self) -> None:
         """Recompute derived attributes when coordinator data changes."""
@@ -737,6 +752,7 @@ class OctopusTempoColorSensor(
 
     def _update_attrs(self) -> None:
         """Refresh the cached attribute values from coordinator data."""
+        self._resolved_on = tempo_tariff_day(dt_util.now())
         self._attr_native_value = self._compute_native_value()
         self._attr_extra_state_attributes = self._compute_attributes()
 
@@ -764,7 +780,7 @@ class OctopusTempoColorSensor(
             "date": resolved["date"],
             "source": resolved["source"],
             "reading_date": resolved["reading_date"],
-            "red_day_detectable": not self._is_tomorrow,
+            "red_day_detectable": resolved["red_day_detectable"],
             "period_start": index_data.get("period_start"),
             "period_end": index_data.get("period_end"),
             "tariff_type": index_data.get("tariff_type"),
