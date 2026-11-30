@@ -90,7 +90,7 @@ async def test_tempo_calendar_validates_payload_and_keeps_octopus_data(
     code: int | str,
 ) -> None:
     """Only a valid announcement for the exact Paris date is used."""
-    freezer.move_to("2026-11-25T23:30:00Z")
+    freezer.move_to("2026-11-26T08:30:00Z")
     aioclient_mock.get(
         "https://www.calendrier-tempo.fr/api/today",
         json={"status": "ok", "date": "2026-11-26", "code": code},
@@ -158,13 +158,49 @@ async def test_tempo_calendar_outage_does_not_roll_red_forward(
     aioclient_mock.get(today_url, status=503)
     aioclient_mock.get(tomorrow_url, json={"status": "unavailable", "code": 0})
     data = await coordinator._async_update_data()
+    assert resolve_tempo_color(data, "PRM_A")["color"] == "HIVER"
+    assert resolve_tempo_color(data, "PRM_A", 1)["color"] == "ROUGE"
+
+    freezer.move_to("2026-11-26T06:00:00Z")
+    data = await coordinator._async_update_data()
     assert resolve_tempo_color(data, "PRM_A")["color"] == "ROUGE"
     assert resolve_tempo_color(data, "PRM_A", 1)["red_day_detectable"] is False
 
-    freezer.move_to("2026-11-27T00:00:00Z")
+    freezer.move_to("2026-11-27T06:00:00Z")
     data = await coordinator._async_update_data()
     assert resolve_tempo_color(data, "PRM_A")["color"] == "HIVER"
     assert resolve_tempo_color(data, "PRM_A")["red_day_detectable"] is False
+
+
+async def test_tempo_calendar_cold_start_before_7(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Recover the active date from official history after an overnight restart."""
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    from custom_components.octopus_french.tempo_calendar import TempoCalendar
+
+    freezer.move_to("2026-11-27T04:00:00Z")
+    url = "https://www.calendrier-tempo.fr/api"
+    aioclient_mock.get(
+        f"{url}/today", json={"status": "ok", "date": "2026-11-27", "code": 2}
+    )
+    aioclient_mock.get(f"{url}/tomorrow", json={"status": "unavailable", "code": 0})
+    aioclient_mock.get(
+        f"{url}/history?days=2",
+        json={
+            "status": "ok",
+            "history": [
+                {"date": "2026-11-25", "couleur_reelle": "ROUGE"},
+                {"date": "2026-11-26", "couleur_reelle": "ROUGE"},
+                {"date": "2026-11-27", "couleur_reelle": "ROUGE"},
+            ],
+        },
+    )
+    calendar = TempoCalendar(async_get_clientsession(hass))
+    assert await calendar.async_day_codes() == {"2026-11-26": 3, "2026-11-27": 2}
 
 
 @pytest.mark.parametrize(

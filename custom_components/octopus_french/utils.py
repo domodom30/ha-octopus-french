@@ -547,13 +547,17 @@ def tempo_color_from_measurements(
     return None, None
 
 
+def tempo_tariff_day(now: datetime) -> date:
+    """Return the Paris date on which the active OctoSaisons day began."""
+    local = now.astimezone(TEMPO_TIME_ZONE)
+    return local.date() - timedelta(days=int(local.hour < 7))
+
+
 def resolve_tempo_color(
     data: dict[str, Any], prm_id: str, days_ahead: int = 0
 ) -> dict[str, Any]:
     """Return the Tempo color of a day and its source."""
-    target = dt_util.now().astimezone(TEMPO_TIME_ZONE).date() + timedelta(
-        days=days_ahead
-    )
+    target = tempo_tariff_day(dt_util.now()) + timedelta(days=days_ahead)
     target_iso = target.isoformat()
     code = (
         data.get("tempo_day_codes", {}).get(target_iso)

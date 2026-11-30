@@ -9,11 +9,13 @@ from aiohttp import ClientError, ClientSession, ClientTimeout
 from homeassistant.util import dt as dt_util
 
 from .const import TEMPO_TIME_ZONE
+from .utils import tempo_tariff_day
 
 _LOGGER = logging.getLogger(__name__)
 _API_URL = "https://www.calendrier-tempo.fr/api"
 _TIMEOUT = ClientTimeout(total=5)
 _REFRESH_SECONDS = 3600
+_COLOR_CODES = {"BLEU": 1, "BLANC": 2, "ROUGE": 3}
 
 
 class TempoCalendar:
@@ -34,23 +36,55 @@ class TempoCalendar:
             now = asyncio.get_running_loop().time()
             if now >= self._next_refresh:
                 self._next_refresh = now + _REFRESH_SECONDS
-                codes = await asyncio.gather(
-                    self._async_fetch_code("today", today),
-                    self._async_fetch_code("tomorrow", tomorrow),
+                current, upcoming = await asyncio.gather(
+                    self._async_fetch_json("today"),
+                    self._async_fetch_json("tomorrow"),
                 )
-                for day, code in zip((today, tomorrow), codes, strict=True):
+                active = tempo_tariff_day(dt_util.now(TEMPO_TIME_ZONE))
+                # The source can still call the prior date "today" overnight.
+                days = (
+                    (active, today)
+                    if active < today and self._day_code(current, active) is not None
+                    else (today, tomorrow)
+                )
+                for day, payload in zip(days, (current, upcoming), strict=True):
+                    code = self._day_code(payload, day)
                     if code is not None:
                         self._codes[day.isoformat()] = code
+                if (
+                    active < today
+                    and not {active.isoformat(), today.isoformat()}
+                    <= self._codes.keys()
+                ):
+                    history = await self._async_fetch_json("history?days=2")
+                    rows = history.get("history") if history else None
+                    if isinstance(rows, list):
+                        for row in rows:
+                            if not isinstance(row, dict):
+                                continue
+                            day, color = row.get("date"), row.get("couleur_reelle")
+                            if (
+                                isinstance(day, str)
+                                and day in (active.isoformat(), today.isoformat())
+                                and isinstance(color, str)
+                                and color in _COLOR_CODES
+                            ):
+                                self._codes.setdefault(day, _COLOR_CODES[color])
 
             # Recheck the date in case the requests crossed midnight.
-            today = dt_util.now(TEMPO_TIME_ZONE).date()
-            valid_days = {today.isoformat(), (today + timedelta(days=1)).isoformat()}
+            local = dt_util.now(TEMPO_TIME_ZONE)
+            today = local.date()
+            valid_days = {
+                tempo_tariff_day(local).isoformat(),
+                today.isoformat(),
+                (today + timedelta(days=1)).isoformat(),
+            }
             self._codes = {
                 day: code for day, code in self._codes.items() if day in valid_days
             }
             return self._codes.copy()
 
-    async def _async_fetch_code(self, route: str, expected_date: date) -> int | None:
+    async def _async_fetch_json(self, route: str) -> dict[str, Any] | None:
         """Read one announcement; failures never become non-red confirmations."""
         try:
             async with self._session.get(
@@ -66,11 +100,15 @@ class TempoCalendar:
             _LOGGER.debug("Tempo calendar %s unavailable: %s", route, err)
             return None
 
-        if (
-            not isinstance(payload, dict)
-            or payload.get("status") != "ok"
-            or payload.get("date") != expected_date.isoformat()
-        ):
+        return (
+            payload
+            if isinstance(payload, dict) and payload.get("status") == "ok"
+            else None
+        )
+
+    @staticmethod
+    def _day_code(payload: dict[str, Any] | None, expected_date: date) -> int | None:
+        if payload is None or payload.get("date") != expected_date.isoformat():
             return None
         code = payload.get("code")
         return code if type(code) is int and code in (1, 2, 3) else None

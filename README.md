@@ -244,6 +244,10 @@ L'identifiant exact de l'entité dépend du nom de l'appareil compte : le vérif
 > clé ni autre intégration Home Assistant. Seuls la date (Europe/Paris) et le code
 > couleur sont utilisés ; les prix et les heures pleines/creuses restent ceux du contrat Octopus.
 >
+> Une journée tarifaire va de **7 h à 7 h le lendemain (Europe/Paris)**. Avant
+> 7 h, « aujourd’hui » désigne la journée commencée la veille et « demain »
+> celle qui commence à 7 h.
+>
 > Sans annonce valide pour demain, le capteur est **Indisponible** (`unavailable`).
 > Sans annonce ni relevé rouge pour aujourd'hui, la couleur et le tarif en cours
 > restent basés sur la saison : ce repli ne confirme pas l'absence d'un jour rouge

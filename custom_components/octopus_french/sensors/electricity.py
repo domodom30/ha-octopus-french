@@ -32,6 +32,7 @@ from ..utils import (
     resolve_hc_schedule,
     resolve_tempo_color,
     resolve_two_season,
+    tempo_tariff_day,
 )
 from .descriptions import OctopusIndexSensorDescription
 
@@ -740,7 +741,7 @@ class OctopusTempoColorSensor(
     @callback
     def _async_update_date(self, now: datetime) -> None:
         """Publish a new state when the Paris calendar day changes."""
-        if now.astimezone(TEMPO_TIME_ZONE).date() != self._resolved_on:
+        if tempo_tariff_day(now) != self._resolved_on:
             self._update_attrs()
             self.async_write_ha_state()
 
@@ -752,7 +753,7 @@ class OctopusTempoColorSensor(
 
     def _update_attrs(self) -> None:
         """Refresh the cached attribute values from coordinator data."""
-        self._resolved_on = dt_util.now().astimezone(TEMPO_TIME_ZONE).date()
+        self._resolved_on = tempo_tariff_day(dt_util.now())
         self._attr_native_value = self._compute_native_value()
         self._attr_extra_state_attributes = self._compute_attributes()
 
@@ -884,7 +885,10 @@ class OctopusTempoCurrentRateSensor(
 
     def _is_currently_hc(self) -> bool:
         """Return True if the current time falls within an HC (off-peak) period."""
-        return is_off_peak_at(self._resolve_hc_schedule(), dt_util.now().time())
+        return is_off_peak_at(
+            self._resolve_hc_schedule(),
+            dt_util.now().astimezone(TEMPO_TIME_ZONE).time(),
+        )
 
 
 class OctopusCurrentRateSensor(

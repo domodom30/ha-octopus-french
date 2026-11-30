@@ -1396,13 +1396,13 @@ class TestTempoColorSensor:
             assert sensor.native_value is None
             assert sensor._stringify_state(sensor.available) == STATE_UNAVAILABLE
 
-    def test_tomorrow_expires_at_paris_midnight(self) -> None:
+    def test_tomorrow_expires_at_paris_tariff_boundary(self) -> None:
         """The next day's state is recomputed even without a coordinator update."""
         data = _octoflex_data()
         data["tempo_day_codes"] = {"2026-11-26": 3}
         sensor = self._make_sensor(data, is_tomorrow=True)
-        before = datetime.fromisoformat("2026-11-25T22:59:00+00:00")
-        after = datetime.fromisoformat("2026-11-25T23:00:00+00:00")
+        before = datetime.fromisoformat("2026-11-26T05:59:00+00:00")
+        after = datetime.fromisoformat("2026-11-26T06:00:00+00:00")
         with patch.object(dt_util, "now", return_value=before):
             sensor._update_attrs()
             assert sensor.available is True
@@ -1457,7 +1457,7 @@ class TestTempoColorSensor:
         with patch.object(
             dt_util,
             "now",
-            return_value=datetime.fromisoformat("2026-11-25T23:30:00+00:00"),
+            return_value=datetime.fromisoformat("2026-11-26T06:30:00+00:00"),
         ):
             assert today._compute_native_value() == "HIVER"
             assert today._compute_attributes()["date"] == "2026-11-26"
@@ -1469,6 +1469,26 @@ class TestTempoColorSensor:
 
 class TestTempoRateFollowsResolvedColor:
     """Le tarif en cours suit la couleur résolue, pas la couleur d'index (issue #84)."""
+
+    @pytest.mark.parametrize(
+        ("instant", "color"),
+        [
+            ("2026-11-26T23:00:00+00:00", "ROUGE"),
+            ("2026-11-27T05:59:00+00:00", "ROUGE"),
+            ("2026-11-27T06:00:00+00:00", "HIVER"),
+            ("2026-10-25T05:59:00+00:00", "ROUGE"),
+            ("2026-10-25T06:00:00+00:00", "ETE"),
+        ],
+    )
+    def test_price_color_changes_at_7_paris(self, instant: str, color: str) -> None:
+        data = _octoflex_data()
+        data["tempo_day_codes"] = {"2026-11-26": 3, "2026-10-24": 3}
+        coordinator = MagicMock(data=data)
+        sensor = OctopusTempoCurrentRateSensor.__new__(OctopusTempoCurrentRateSensor)
+        sensor.coordinator = coordinator
+        sensor._prm_id = _OCTOFLEX_PRM
+        with patch.object(dt_util, "now", return_value=datetime.fromisoformat(instant)):
+            assert sensor._compute_attributes()["tempo_color"] == color
 
     @pytest.mark.parametrize(
         ("hour", "price", "period"), [(9, 0.6466, "HP"), (21, 0.1572, "HC")]
