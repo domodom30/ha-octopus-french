@@ -8,9 +8,9 @@ from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
-from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.util import dt as dt_util
 
+from custom_components.octopus_french.binary_sensor import OctopusFrenchHcBinarySensor
 from custom_components.octopus_french.const import (
     COST_KEY_TO_LABEL,
     TARIFF_TYPE_HPHC_TWO_SEASON,
@@ -1378,11 +1378,18 @@ class TestTempoColorSensor:
         assert attrs["source"] == "season"
         assert attrs["red_day_detectable"] is True
 
-    @pytest.mark.parametrize("codes", [{}, {"2026-11-26": 3}, {"2026-11-27": 0}])
-    def test_tomorrow_state_unavailable_without_matching_announcement(
-        self, codes: dict
+    @pytest.mark.parametrize(
+        "codes",
+        [
+            pytest.param({}, id="no-announcement"),
+            pytest.param({"2026-11-26": 3}, id="announcement-for-today-only"),
+            pytest.param({"2026-11-27": 0}, id="invalid-code"),
+        ],
+    )
+    def test_tomorrow_falls_back_to_season_without_announcement(
+        self, codes: dict[str, int]
     ) -> None:
-        """Home Assistant publishes unavailable, not unknown or a season guess."""
+        """Sans annonce valide, demain reste disponible et suit la saison."""
         data = _octoflex_data(index={"tempo_color": "HIVER"})
         data["tempo_day_codes"] = codes
         sensor = self._make_sensor(data, is_tomorrow=True)
@@ -1392,12 +1399,16 @@ class TestTempoColorSensor:
             return_value=datetime.fromisoformat("2026-11-26T12:00:00+01:00"),
         ):
             sensor._update_attrs()
-            assert sensor.available is False
-            assert sensor.native_value is None
-            assert sensor._stringify_state(sensor.available) == STATE_UNAVAILABLE
+            assert sensor.available is True
+            assert sensor.native_value == "HIVER"
+            attrs = sensor._compute_attributes()
 
-    def test_tomorrow_expires_at_paris_tariff_boundary(self) -> None:
-        """The next day's state is recomputed even without a coordinator update."""
+        assert attrs["date"] == "2026-11-27"
+        assert attrs["source"] == "season"
+        assert attrs["red_day_detectable"] is False
+
+    def test_tomorrow_rolls_over_at_paris_tariff_boundary(self) -> None:
+        """À 7 h, demain change de date sans attendre le coordinator."""
         data = _octoflex_data()
         data["tempo_day_codes"] = {"2026-11-26": 3}
         sensor = self._make_sensor(data, is_tomorrow=True)
@@ -1405,7 +1416,6 @@ class TestTempoColorSensor:
         after = datetime.fromisoformat("2026-11-26T06:00:00+00:00")
         with patch.object(dt_util, "now", return_value=before):
             sensor._update_attrs()
-            assert sensor.available is True
             assert sensor.native_value == "ROUGE"
         with (
             patch.object(dt_util, "now", return_value=after),
@@ -1413,7 +1423,9 @@ class TestTempoColorSensor:
         ):
             sensor._async_update_date(after)
         write_state.assert_called_once()
-        assert sensor._stringify_state(sensor.available) == STATE_UNAVAILABLE
+        assert sensor.available is True
+        assert sensor.native_value == "HIVER"
+        assert sensor.extra_state_attributes["source"] == "season"
 
     def test_today_is_requalified_red_by_a_daily_reading(self) -> None:
         """Un relevé du jour sur HPP/HCP l'emporte sur la saison."""
@@ -1515,6 +1527,31 @@ class TestTempoRateFollowsResolvedColor:
         ):
             assert sensor._compute_native_value() == pytest.approx(price)
             assert sensor._compute_attributes()["period_type"] == period
+
+    @pytest.mark.parametrize(
+        ("instant", "period", "hc_on"),
+        [
+            pytest.param("2026-11-26T20:30:00+00:00", "HP", False, id="utc-20h30"),
+            pytest.param("2026-11-26T21:30:00+00:00", "HC", True, id="utc-21h30"),
+        ],
+    )
+    def test_rate_period_matches_hc_binary_sensor(
+        self, instant: str, period: str, hc_on: bool
+    ) -> None:
+        """Tarif en cours et capteur HC lisent l'heure dans le même fuseau."""
+        data = _octoflex_data()
+        data["tempo_day_codes"] = {"2026-11-26": 3}
+        coordinator = MagicMock(data=data)
+        rate = OctopusTempoCurrentRateSensor.__new__(OctopusTempoCurrentRateSensor)
+        rate.coordinator = coordinator
+        rate._prm_id = _OCTOFLEX_PRM
+        hc = OctopusFrenchHcBinarySensor.__new__(OctopusFrenchHcBinarySensor)
+        hc.coordinator = coordinator
+        hc._prm_id = _OCTOFLEX_PRM
+
+        with patch.object(dt_util, "now", return_value=datetime.fromisoformat(instant)):
+            assert rate._compute_attributes()["period_type"] == period
+            assert hc._compute_is_on() is hc_on
 
     def test_rate_uses_the_season_not_the_stale_index_color(self) -> None:
         """Un index resté sur ROUGE ne doit plus imposer le tarif Rouge en hiver."""

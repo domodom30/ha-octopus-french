@@ -572,9 +572,6 @@ def resolve_tempo_color(
         "red_day_detectable": code in (1, 2, 3),
     }
 
-    if days_ahead > 0 and not result["red_day_detectable"]:
-        return result
-
     if days_ahead == 0:
         readings = (
             data.get("electricity_by_prm", {}).get(prm_id, {}).get("readings") or []
@@ -594,9 +591,8 @@ def resolve_tempo_color(
     if season := resolve_tempo_season(data, prm_id, target):
         return result | {"color": season, "source": "season"}
 
-    if days_ahead > 0:
-        # A confirmed non-red tomorrow uses default season bounds if the
-        # provider's descriptions only cover part of the year.
+    if days_ahead > 0 and is_tempo_contract(data, prm_id):
+        # Provider descriptions may only cover part of the year.
         season = _season_for_day({}, {}, TEMPO_DEFAULT_SEASON_MONTHS, target)
         return result | {"color": season, "source": "season"}
 

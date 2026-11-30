@@ -234,7 +234,7 @@ L'identifiant exact de l'entité dépend du nom de l'appareil compte : le vérif
 | Tarif rouge HP           | Capteur | -      | Tarif Rouge Heures Pleines (€/kWh)                                                       |
 | Tarif rouge HC           | Capteur | -      | Tarif Rouge Heures Creuses (€/kWh)                                                       |
 | Couleur Tempo aujourd'hui| Capteur | -      | ROUGE si annoncé ou confirmé par un relevé du jour, ETE / HIVER sinon                   |
-| Couleur Tempo demain     | Capteur | -      | ROUGE, ETE ou HIVER si la couleur est confirmée ; indisponible sinon                     |
+| Couleur Tempo demain     | Capteur | -      | ROUGE si annoncé, saison (ETE / HIVER) sinon                                              |
 | Tarif Tempo en cours     | Capteur | -      | €/kWh actif à l'instant (couleur du jour × HC/HP), mis à jour chaque minute              |
 
 > **Annonce des jours rouges.** Octopus indique que les jours rouges de son
@@ -248,12 +248,13 @@ L'identifiant exact de l'entité dépend du nom de l'appareil compte : le vérif
 > 7 h, « aujourd’hui » désigne la journée commencée la veille et « demain »
 > celle qui commence à 7 h.
 >
-> Sans annonce valide pour demain, le capteur est **Indisponible** (`unavailable`).
-> Sans annonce ni relevé rouge pour aujourd'hui, la couleur et le tarif en cours
-> restent basés sur la saison : ce repli ne confirme pas l'absence d'un jour rouge
-> (`red_day_detectable: false`). L'attribut `source` indique la provenance de la
-> couleur (`calendrier_tempo`, `season`, `measurements` ou `index`), et
-> `reading_date` la date du relevé, s'il existe.
+> Sans annonce (avant la publication du lendemain, vers 11 h, ou si Calendrier
+> Tempo est injoignable), les capteurs se replient sur la saison : ce repli ne
+> confirme pas l'absence d'un jour rouge (`red_day_detectable: false`). Une panne
+> durable de Calendrier Tempo est signalée une fois dans les journaux.
+> L'attribut `source` indique la provenance de la couleur (`calendrier_tempo`,
+> `season`, `measurements` ou `index`), et `reading_date` la date du relevé,
+> s'il existe.
 
 ---
 
@@ -658,9 +659,9 @@ automation:
 
 ### OctoTempo — Alerte de jour rouge pour demain
 
-Le capteur `tempo_color_tomorrow` indique la couleur du lendemain après son
-annonce. L'exemple ci-dessous déclenche une notification lorsque le capteur
-passe à `ROUGE`, y compris depuis l'état indisponible.
+Le capteur `tempo_color_tomorrow` passe à `ROUGE` dès l'annonce du lendemain
+(sinon il porte la saison). L'exemple ci-dessous déclenche une notification à ce
+moment-là.
 
 ```yaml
 automation:
@@ -677,6 +678,34 @@ automation:
 ```
 
 Les notifications d'Octopus restent utiles si le calendrier externe est indisponible.
+
+### OctoTempo — Changement de saison
+
+Hors jour rouge, `tempo_color_tomorrow` porte la saison du lendemain. Il sert donc
+aussi à anticiper le changement de plages horaires entre l'été et l'hiver.
+
+```yaml
+automation:
+  - alias: "OctoTempo — Changement de saison demain"
+    trigger:
+      - platform: state
+        entity_id: sensor.linky_XXXXXX_tempo_color_tomorrow
+        to:
+          - "ETE"
+          - "HIVER"
+    condition:
+      - condition: template
+        value_template: >
+          {{ trigger.from_state.state in ['ETE', 'HIVER']
+             and trigger.to_state.state != trigger.from_state.state }}
+    action:
+      - service: notify.mobile_app_votre_telephone
+        data:
+          title: "OctoTempo — changement de saison"
+          message: >
+            Demain passe en {{ trigger.to_state.state }}.
+            Les plages heures creuses changent en conséquence.
+```
 
 ### OctoTempo — Suivi du tarif en cours
 

@@ -17,7 +17,6 @@ from ..const import (
     ENERGY_KEY_TO_LABEL,
     LEDGER_TYPE_ELECTRICITY,
     TEMPO_SHORT_LABELS,
-    TEMPO_TIME_ZONE,
 )
 from ..coordinator import OctopusFrenchDataUpdateCoordinator
 from ..utils import (
@@ -791,9 +790,7 @@ class OctopusTempoColorSensor(
     def available(self) -> bool:
         """Return True when coordinator data is fresh."""
         return (
-            self.coordinator.last_update_success
-            and self.coordinator.data is not None
-            and (not self._is_tomorrow or self.native_value is not None)
+            self.coordinator.last_update_success and self.coordinator.data is not None
         )
 
 
@@ -885,10 +882,7 @@ class OctopusTempoCurrentRateSensor(
 
     def _is_currently_hc(self) -> bool:
         """Return True if the current time falls within an HC (off-peak) period."""
-        return is_off_peak_at(
-            self._resolve_hc_schedule(),
-            dt_util.now().astimezone(TEMPO_TIME_ZONE).time(),
-        )
+        return is_off_peak_at(self._resolve_hc_schedule(), dt_util.now().time())
 
 
 class OctopusCurrentRateSensor(
