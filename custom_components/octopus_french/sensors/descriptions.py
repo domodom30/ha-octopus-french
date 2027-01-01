@@ -15,6 +15,9 @@ from homeassistant.const import (
     UnitOfEnergy,
 )
 
+# Code ISO 4217 : le tableau Énergie refuse « € » pour un coût fixe.
+CURRENCY_CODE_EUR = "EUR"
+
 
 @dataclass(frozen=True, kw_only=True)
 class OctopusIndexSensorDescription(SensorEntityDescription):
@@ -153,7 +156,7 @@ ELECTRICITY_SENSORS: tuple[SensorEntityDescription, ...] = (
         icon="mdi:calendar-month",
         device_class=SensorDeviceClass.MONETARY,
         state_class=SensorStateClass.TOTAL,
-        native_unit_of_measurement=CURRENCY_EURO,
+        native_unit_of_measurement=CURRENCY_CODE_EUR,
         suggested_display_precision=2,
     ),
     SensorEntityDescription(
@@ -484,7 +487,7 @@ GAS_SENSORS: tuple[SensorEntityDescription, ...] = (
         icon="mdi:calendar-month",
         device_class=SensorDeviceClass.MONETARY,
         state_class=SensorStateClass.TOTAL,
-        native_unit_of_measurement=CURRENCY_EURO,
+        native_unit_of_measurement=CURRENCY_CODE_EUR,
         suggested_display_precision=2,
     ),
     SensorEntityDescription(
