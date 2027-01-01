@@ -13,5 +13,8 @@
 # de toute façon ici à cause du dossier config/ (flat-layout ambigu pour setuptools).
 homeassistant==2026.10.2
 pytest-homeassistant-custom-component==0.13.373
+# Version de package_constraints.txt de Home Assistant, à aligner avec lui : les
+# fixtures Bluetooth échouent avec une version plus récente.
+habluetooth==7.1.2
 ruff
 pyright
