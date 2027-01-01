@@ -9,7 +9,14 @@ from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+from homeassistant.components.sensor import SensorEntityDescription
+
 from custom_components.octopus_french import sensor as sensor_platform
+from custom_components.octopus_french.sensors.descriptions import (
+    ELECTRICITY_SENSORS,
+    GAS_SENSORS,
+)
 
 _TEMPO_DATA = {
     "supply_points": {
@@ -199,3 +206,21 @@ async def test_two_season_meter_gets_only_seasonal_sensors() -> None:
     assert not (_CLASSIC_ONLY_KEYS & keys)
     assert not (_CLASSIC_ONLY_INDEX_KEYS & keys)
     assert "current_rate" in keys
+
+
+@pytest.mark.parametrize(
+    "descriptions",
+    [
+        pytest.param(ELECTRICITY_SENSORS, id="electricity"),
+        pytest.param(GAS_SENSORS, id="gas"),
+    ],
+)
+def test_subscription_unit_is_iso_currency_code(
+    descriptions: tuple[SensorEntityDescription, ...],
+) -> None:
+    """Le tableau Énergie n'accepte un coût fixe qu'en « EUR » (issue #112)."""
+    units = [
+        d.native_unit_of_measurement for d in descriptions if d.key == "subscription"
+    ]
+
+    assert units == ["EUR"]
